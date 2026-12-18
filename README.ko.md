@@ -2,7 +2,7 @@
 
 [English](README.md) | **한국어**
 
-> **AI 에이전트(피클, 그록봇, 클로드 듀엣, 뮤즈 등)를 위한 Azure Key Vault 연동 가이드**
+> **AI 에이전트(피클, 그록봇, 클로드 듀엣, 뮤즈, 클로드 코드, 코덱스 등)를 위한 Azure Key Vault 연동 가이드**
 > Azure Key Vault integration guide for AI agents
 
 채팅창에 API 키·토큰을 직접 붙여넣지 않고, **실행 시점(runtime)에 Azure Key Vault에서 안전하게 시크릿을 읽어 쓰는** 방법을 정리한 공개 가이드입니다.
@@ -35,6 +35,8 @@
 - **그록봇(Grokbot)** — 채팅/자동화 봇
 - **클로드 듀엣(Claude Duet)** — 협업형 AI 에이전트
 - **뮤즈(Muse)** — 워크플로 보조 에이전트
+- **클로드 코드(Claude Code)** — 터미널 기반 코딩 에이전트
+- **코덱스(Codex)** — 소프트웨어 개발 작업을 돕는 코딩 에이전트
 - 그 밖에 셸 명령·스크립트를 실행할 수 있는 **모든 에이전트, CI/CD 파이프라인, 서버리스 함수, 사내 봇**
 
 특히 **`az` CLI나 Azure SDK를 설치할 수 없는 샌드박스형 에이전트**에서도 **방법 A(REST API 직접 호출)** 은 Python 표준 라이브러리만으로 동작하므로 기본으로 권장합니다.

@@ -1,6 +1,6 @@
 ---
 name: azure-keyvault-secret-access
-description: Read secrets from Azure Key Vault at runtime with OAuth2 client credentials (REST API, no SDK) or Azure CLI, without pasting secret values into chat, logs, or files. Use when an AI agent (Pickle, Grokbot, Claude Duet, Muse, etc.) needs an API key or token stored in Azure Key Vault, or when debugging Key Vault auth/RBAC errors (ForbiddenByRbac, AADSTS7000215).
+description: Read secrets from Azure Key Vault at runtime with OAuth2 client credentials (REST API, no SDK) or Azure CLI, without pasting secret values into chat, logs, or files. Use when an AI agent (Pickle, Grokbot, Claude Duet, Muse, Claude Code, Codex, etc.) needs an API key or token stored in Azure Key Vault, or when debugging Key Vault auth/RBAC errors (ForbiddenByRbac, AADSTS7000215).
 ---
 
 # Azure Key Vault Secret Access — Runbook for AI Agents

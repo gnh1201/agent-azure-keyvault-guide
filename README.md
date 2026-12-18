@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-> **Azure Key Vault integration guide for AI agents** (Pickle, Grokbot, Claude Duet, Muse, and others)
+> **Azure Key Vault integration guide for AI agents** (Pickle, Grokbot, Claude Duet, Muse, Claude Code, Codex, and others)
 
 A public guide to reading secrets from **Azure Key Vault at runtime**, so that API keys and tokens never have to be pasted into a chat window.
 
@@ -34,6 +34,8 @@ As long as you have an Azure subscription, the methods in this guide work unchan
 - **Grokbot** — a chat/automation bot
 - **Claude Duet** — a collaborative AI agent
 - **Muse** — a workflow-assistant agent
+- **Claude Code** — a terminal-based coding agent
+- **Codex** — a coding agent for software development tasks
 - Any other **agent, CI/CD pipeline, serverless function, or internal bot** that can execute shell commands and scripts
 
 It is especially useful for **sandboxed agents that cannot install the `az` CLI or the Azure SDK**: **Method A (calling the REST API directly)** works with the Python standard library alone, so it is the recommended default.
