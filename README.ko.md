@@ -1,5 +1,7 @@
 # Azure Key Vault 연동 가이드 for AI 에이전트
 
+[![Discord chat](https://img.shields.io/discord/359930650330923008?logo=discord&utm_source=welsonjs)](https://discord.gg/xgW8JZ5Wxj?utm_source=welsonjs)
+
 [English](README.md) | **한국어**
 
 > **AI 에이전트(피클, 그록봇, 클로드 듀엣, 뮤즈, 클로드 코드, 코덱스 등)를 위한 Azure Key Vault 연동 가이드**
