@@ -1,5 +1,7 @@
 # Azure Key Vault Integration Guide for AI Agents
 
+[![Discord chat](https://img.shields.io/discord/359930650330923008?logo=discord&utm_source=welsonjs)](https://discord.gg/xgW8JZ5Wxj?utm_source=welsonjs)
+
 **English** | [한국어](README.ko.md)
 
 > **Azure Key Vault integration guide for AI agents** (Pickle, Grokbot, Claude Duet, Muse, Claude Code, Codex, and others)
