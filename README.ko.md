@@ -417,3 +417,9 @@ bash examples/fetch_secret_cli.sh
 ## 9. 라이선스
 
 [MIT License](LICENSE)
+
+---
+
+## 문의
+
+궁금한 점이나 도움이 필요한 경우 **gnh1201@catswords.re.kr**로 문의해 주세요.
