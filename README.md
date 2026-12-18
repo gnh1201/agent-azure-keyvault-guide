@@ -1,76 +1,77 @@
-# Azure Key Vault 연동 가이드 for AI 에이전트
+# Azure Key Vault Integration Guide for AI Agents
 
-> **AI 에이전트(피클, 그록봇, 클로드 듀엣, 뮤즈 등)를 위한 Azure Key Vault 연동 가이드**
-> Azure Key Vault integration guide for AI agents
+**English** | [한국어](README.ko.md)
 
-채팅창에 API 키·토큰을 직접 붙여넣지 않고, **실행 시점(runtime)에 Azure Key Vault에서 안전하게 시크릿을 읽어 쓰는** 방법을 정리한 공개 가이드입니다.
+> **Azure Key Vault integration guide for AI agents** (Pickle, Grokbot, Claude Duet, Muse, and others)
 
-이 문서의 모든 예제는 플레이스홀더(`<TENANT_ID>`, `<CLIENT_ID>`, `<CLIENT_SECRET>`, `<VAULT_NAME>`, `<SECRET_NAME>`)만 사용합니다. 실제 값은 각자 환경변수나 비밀 저장소로 주입하세요.
+A public guide to reading secrets from **Azure Key Vault at runtime**, so that API keys and tokens never have to be pasted into a chat window.
 
-> 🤖 **AI 에이전트용 지침서**: 에이전트가 바로 읽고 실행 절차를 따를 수 있도록 YAML frontmatter와 체크리스트를 갖춘 [`skill.md`](skill.md)를 함께 제공합니다.
+Every example in this document uses placeholders only (`<TENANT_ID>`, `<CLIENT_ID>`, `<CLIENT_SECRET>`, `<VAULT_NAME>`, `<SECRET_NAME>`). Inject the real values through environment variables or a secret store.
+
+> 🤖 **Runbook for AI agents**: [`SKILL.md`](SKILL.md) is an English-only guide with YAML frontmatter and a checklist, written so that an agent can read it and follow the procedure directly.
 
 ---
 
-## 1. 개요 및 활용 가능 환경
+## 1. Overview and compatible environments
 
-### 왜 Key Vault인가?
+### Why Key Vault?
 
-| 채팅창에 키를 붙여넣는 방식 | Key Vault에서 런타임에 읽는 방식 |
+| Pasting keys into the chat window | Reading them from Key Vault at runtime |
 | --- | --- |
-| 대화 로그·기억·내보내기에 키가 남음 | 키 값이 대화에 등장하지 않음 |
-| 에이전트가 바뀔 때마다 키를 다시 전달 | 각 에이전트는 식별자만 알면 됨 |
-| 키 교체 시 모든 곳을 수정 | Key Vault에서 한 번 교체하면 끝 |
-| 누가 언제 읽었는지 추적 어려움 | 감사 로그(Activity Log)로 추적 가능 |
-| 키가 코드·프롬프트·파일에 흩어짐 | 접근 권한(RBAC)으로 통제 |
+| Keys end up in conversation logs, memory, and exports | Secret values never appear in the conversation |
+| Keys must be handed over again whenever the agent changes | Each agent only needs the identifiers |
+| Rotating a key means editing every place it is used | Rotate once in Key Vault and you are done |
+| Hard to tell who read a secret and when | Access is traceable through the audit log (Activity Log) |
+| Keys scatter across code, prompts, and files | Access is governed by RBAC |
 
-에이전트에게는 **비밀 값 자체가 아니라 "어디서 가져올지"에 대한 설정(테넌트·클라이언트 ID·볼트 이름·시크릿 이름)** 만 주고, 실제 비밀 값은 실행 중에만 메모리로 가져와 사용하는 것이 핵심입니다.
+The key idea: give the agent **only the settings that say where the secret comes from** (tenant ID, client ID, vault name, secret name) — not the secret itself. The actual value is fetched into memory during execution and used only there.
 
-### 활용 가능한 환경
+### Compatible environments
 
-이 가이드의 방법은 Azure 구독만 있으면 아래처럼 다양한 AI 에이전트·어시스턴트·자동화 환경에서 그대로 쓸 수 있습니다.
+As long as you have an Azure subscription, the methods in this guide work unchanged in a wide range of AI agent, assistant, and automation environments:
 
-- **피클(Pickle)** — 개인 비서형 AI 에이전트
-- **그록봇(Grokbot)** — 채팅/자동화 봇
-- **클로드 듀엣(Claude Duet)** — 협업형 AI 에이전트
-- **뮤즈(Muse)** — 워크플로 보조 에이전트
-- 그 밖에 셸 명령·스크립트를 실행할 수 있는 **모든 에이전트, CI/CD 파이프라인, 서버리스 함수, 사내 봇**
+- **Pickle** — a personal-assistant AI agent
+- **Grokbot** — a chat/automation bot
+- **Claude Duet** — a collaborative AI agent
+- **Muse** — a workflow-assistant agent
+- Any other **agent, CI/CD pipeline, serverless function, or internal bot** that can execute shell commands and scripts
 
-특히 **`az` CLI나 Azure SDK를 설치할 수 없는 샌드박스형 에이전트**에서도 **방법 A(REST API 직접 호출)** 은 Python 표준 라이브러리만으로 동작하므로 기본으로 권장합니다.
+It is especially useful for **sandboxed agents that cannot install the `az` CLI or the Azure SDK**: **Method A (calling the REST API directly)** works with the Python standard library alone, so it is the recommended default.
 
-### 전체 흐름
+### End-to-end flow
 
 ```
-[에이전트]
-   │  1) 환경변수에서 TENANT_ID / CLIENT_ID / CLIENT_SECRET / VAULT_NAME / SECRET_NAME 읽기
+[Agent]
+   │  1) Read TENANT_ID / CLIENT_ID / CLIENT_SECRET / VAULT_NAME / SECRET_NAME from environment variables
    ▼
-[Microsoft Entra ID]  ── OAuth2 client_credentials ──▶  access_token (약 1시간 유효)
+[Microsoft Entra ID]  ── OAuth2 client_credentials ──▶  access_token (valid for about 1 hour)
    │
    ▼
-[Azure Key Vault]  ── GET /secrets/<SECRET_NAME>?api-version=7.4 ──▶  secret value (메모리에서만 사용)
+[Azure Key Vault]  ── GET /secrets/<SECRET_NAME>?api-version=7.4 ──▶  secret value (used in memory only)
 ```
 
 ---
 
-## 2. 사전 준비 1 — Microsoft Entra ID 앱 등록 (Service Principal)
+## 2. Prerequisite 1 — Register a Microsoft Entra ID app (Service Principal)
 
-에이전트 전용 **Service Principal**(앱 등록)을 하나 만듭니다. 사람 계정이나 기존 관리자 앱을 재사용하지 말고 용도별로 분리하세요.
+Create a dedicated **Service Principal** (app registration) for the agent. Do not reuse a person's account or an existing administrator app; keep one app per purpose.
 
-### Azure Portal에서 만들기
+### Create it in the Azure portal
 
-1. Azure Portal → **Microsoft Entra ID** → **앱 등록** → **새 등록**
-2. 이름: 예) `agent-keyvault-reader`
-3. 지원되는 계정 유형: **이 organization 디렉터리의 계정만** (단일 테넌트 권장)
-4. 리디렉션 URI: 비워 둠 (데몬/서비스 간 인증은 리디렉션 불필요)
-5. **등록** 클릭
-6. 개요 화면에서 값 확인:
-   - **애플리케이션(클라이언트) ID** → `<CLIENT_ID>`
-   - **디렉터리(테넌트) ID** → `<TENANT_ID>`
-7. **인증서 및 암호** → **새 클라이언트 암호** → 설명과 만료 기간 설정 → **추가**
-   - 생성 직후 화면에 표시되는 **값(Value)** 을 복사 → `<CLIENT_SECRET>`
-   - ⚠️ 이 화면을 닫으면 값은 다시 볼 수 없습니다. **비밀 ID가 아니라 값(Value)** 을 사용해야 합니다.
-   - 만료 전에 교체할 수 있도록 만료일을 기록해 두세요.
+1. Azure portal → **Microsoft Entra ID** → **App registrations** → **New registration**
+2. Name: for example `agent-keyvault-reader`
+3. Supported account types: **Accounts in this organizational directory only** (single tenant is recommended)
+4. Redirect URI: leave empty (daemon/service-to-service authentication needs no redirect)
+5. Click **Register**
+6. On the overview page, note the values:
+   - **Application (client) ID** → `<CLIENT_ID>`
+   - **Directory (tenant) ID** → `<TENANT_ID>`
+7. **Certificates & secrets** → **New client secret** → set a description and an expiry → **Add**
+   - Copy the **Value** shown right after creation → `<CLIENT_SECRET>`
+   - ⚠️ Once you close that screen the value cannot be seen again. You must use the **Value**, not the Secret ID.
+   - Record the expiry date so you can rotate it before it lapses.
 
-### Azure CLI로 만들기 (선택)
+### Create it with the Azure CLI (optional)
 
 ```bash
 az ad sp create-for-rbac \
@@ -78,7 +79,7 @@ az ad sp create-for-rbac \
   --skip-assignment
 ```
 
-출력 예시 (값은 모두 예시):
+Example output (all values are examples):
 
 ```json
 {
@@ -89,28 +90,28 @@ az ad sp create-for-rbac \
 }
 ```
 
-> `--skip-assignment`로 만든 뒤에는 아래 3단계에서 **필요한 Key Vault에만 최소 권한**을 부여합니다. 구독 전체 Contributor 권한을 주지 마세요.
+> Because this uses `--skip-assignment`, grant **least privilege on only the required Key Vault** in step 3 below. Do not grant subscription-wide Contributor.
 
 ---
 
-## 3. 사전 준비 2 — Azure Key Vault RBAC 최소 권한 부여
+## 3. Prerequisite 2 — Grant least privilege on the Key Vault (RBAC)
 
-에이전트 앱에는 시크릿 **읽기**만 허용합니다.
+Allow the agent app to **read** secrets and nothing more.
 
-### 필요한 역할: `Key Vault Secrets User`
+### Required role: `Key Vault Secrets User`
 
-- `Key Vault Secrets User`는 시크릿 내용 읽기(`getSecret/action`)에 필요한 최소한의 기본 제공 역할입니다.
-- `Key Vault Administrator`, `Owner`, `Contributor` 같은 과도한 권한은 주지 마세요. 시크릿 생성·삭제·권한 변경은 사람/운영 계정이 담당합니다.
+- `Key Vault Secrets User` is the minimal built-in role needed to read secret contents (`getSecret/action`).
+- Do not grant excessive roles such as `Key Vault Administrator`, `Owner`, or `Contributor`. Creating, deleting, and changing permissions on secrets is the job of a human or operations account.
 
-### Azure Portal에서 할당하기
+### Assign it in the Azure portal
 
-1. 대상 **Key Vault** 리소스로 이동
-2. 왼쪽 메뉴 **액세스 제어(IAM)** → **역할 할당 추가**
-3. 역할: **Key Vault Secrets User** 선택 → 다음
-4. 구성원: **사용자, 그룹 또는 서비스 주체** → 위에서 만든 앱(`agent-keyvault-reader`) 선택 → 검토 + 할당
-5. **범위는 해당 Key Vault 리소스 하나**로 한정하는 것을 권장합니다.
+1. Open the target **Key Vault** resource
+2. Left menu **Access control (IAM)** → **Add role assignment**
+3. Role: select **Key Vault Secrets User** → Next
+4. Members: **User, group, or service principal** → select the app created above (`agent-keyvault-reader`) → Review + assign
+5. **Scope it to that single Key Vault resource.**
 
-### Azure CLI로 할당하기 (선택)
+### Assign it with the Azure CLI (optional)
 
 ```bash
 az role assignment create \
@@ -119,28 +120,28 @@ az role assignment create \
   --scope "/subscriptions/<SUBSCRIPTION_ID>/resourceGroups/<RESOURCE_GROUP>/providers/Microsoft.KeyVault/vaults/<VAULT_NAME>"
 ```
 
-### 꼭 확인할 점 — 권한 모델
+### What to check — permission model
 
-- Key Vault의 **권한 모델(Permission model)** 이 **Azure RBAC(권장)** 인지 확인하세요.
-- 볼트가 **자격 증명 모음 액세스 정책(Vault access policy)** 모드라면 위 `Key Vault Secrets User` 역할이 적용되지 않습니다. 이 경우 다음 중 하나를 선택합니다.
-  - 볼트를 **Azure RBAC** 권한 모델로 전환(권장), 또는
-  - 해당 앱에 시크릿 **Get / List** 액세스 정책만 부여
-- **RBAC 전파 지연**: 역할 할당 직후에는 권한이 바로 반영되지 않을 수 있습니다. 보통 **30초~1분**, 길게는 수 분 걸릴 수 있습니다.
+- Confirm that the vault's **permission model** is **Azure RBAC (recommended)**.
+- If the vault uses the **Vault access policy** model, the `Key Vault Secrets User` role above does not apply. In that case choose one of:
+  - Convert the vault to the **Azure RBAC** permission model (recommended), or
+  - Grant the app a **Get / List** access policy for secrets only
+- **RBAC propagation delay**: a role assignment may not take effect immediately. It usually takes **30 seconds to 1 minute**, and occasionally several minutes.
 
-### 시크릿 준비
+### Prepare the secret
 
-Key Vault에 시크릿이 이미 있거나, 운영자가 **시크릿(Secrets)** 메뉴에서 새 버전을 추가합니다.
+Either the secret already exists in Key Vault, or an operator adds a new version through the **Secrets** menu.
 
-- 시크릿 이름은 영문·숫자·하이픈(`-`)만 사용 (예: `<SECRET_NAME>`)
-- 값 앞뒤에는 공백이나 줄바꿈을 넣지 마세요.
+- Secret names may contain only letters, digits, and hyphens (`-`) (for example `<SECRET_NAME>`)
+- Do not put leading or trailing spaces or newlines in the value.
 
 ---
 
-## 4. 방법 A — REST API 직접 연동 (에이전트 샌드박스 기본 권장)
+## 4. Method A — Call the REST API directly (recommended for agent sandboxes)
 
-`az` CLI나 Azure SDK가 없는 경량 에이전트 환경에서도 **Python 표준 라이브러리(`urllib`)나 `curl`만으로 동작**하는 방식입니다.
+This approach works in lightweight agent environments with no `az` CLI and no Azure SDK: **Python's standard library (`urllib`) or `curl` is all you need**.
 
-### 4.1 1단계: 액세스 토큰 받기 (OAuth2 `client_credentials`)
+### 4.1 Step 1: Get an access token (OAuth2 `client_credentials`)
 
 ```http
 POST https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token
@@ -152,14 +153,14 @@ grant_type=client_credentials
 &scope=https://vault.azure.net/.default
 ```
 
-- `scope`는 반드시 `https://vault.azure.net/.default` 여야 합니다. (`https://vault.azure.net` 아님)
-- 응답의 `access_token`을 이후 요청의 `Authorization: Bearer <access_token>`에 사용합니다.
-- 토큰 유효기간은 약 1시간(`expires_in`, 보통 3599초)입니다. 요청마다 새로 받지 말고 캐시하되 만료 전에 갱신하세요.
+- `scope` must be `https://vault.azure.net/.default` (not `https://vault.azure.net`).
+- Use `access_token` from the response as `Authorization: Bearer <access_token>` on subsequent requests.
+- The token is valid for about 1 hour (`expires_in`, usually 3599 seconds). Do not request a new one every time: cache it and refresh before it expires.
 
-#### curl 예제
+#### curl example
 
 ```bash
-# 환경변수는 셸에 주입되어 있다고 가정
+# Assumes the environment variables are already set in the shell
 ACCESS_TOKEN=$(curl -sS -X POST \
   "https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/token" \
   -H "Content-Type: application/x-www-form-urlencoded" \
@@ -170,16 +171,16 @@ ACCESS_TOKEN=$(curl -sS -X POST \
   | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
 ```
 
-> 보안 메모: `--data-urlencode`로 넘긴 `client_secret`은 잠시 프로세스 목록에 보일 수 있습니다. 공용 장비에서는 셸 명령 대신 Python 스크립트(`examples/fetch_secret.py`)나 표준 입력을 사용하세요.
+> Security note: a `client_secret` passed with `--data-urlencode` can briefly appear in the process list. On shared machines, use the Python script (`examples/fetch_secret.py`) or standard input instead of a shell command.
 
-### 4.2 2단계: Key Vault Secrets REST API로 시크릿 조회
+### 4.2 Step 2: Read the secret through the Key Vault Secrets REST API
 
 ```http
 GET https://<VAULT_NAME>.vault.azure.net/secrets/<SECRET_NAME>?api-version=7.4
 Authorization: Bearer <ACCESS_TOKEN>
 ```
 
-#### curl 예제 (값을 출력하지 않는 안전한 확인)
+#### curl example (safe check that prints no value)
 
 ```bash
 curl -sS \
@@ -188,7 +189,7 @@ curl -sS \
   | python3 -c "import sys, json; d=json.load(sys.stdin); v=d.get('value',''); print('ok:', bool(v), 'length:', len(v))"
 ```
 
-응답 형태:
+Response shape:
 
 ```json
 {
@@ -202,12 +203,12 @@ curl -sS \
 }
 ```
 
-- `value` 원문은 **화면·로그·파일에 출력하지 말고** 메모리에서만 사용하세요.
-- 실패 시 응답은 `{"error": {"code": "...", "message": "..."}}` 형태입니다. (7.4 TROUBLESHOOTING 참고)
+- **Never print** the raw `value` to the screen, logs, or files; use it in memory only.
+- On failure the response looks like `{"error": {"code": "...", "message": "..."}}`. (See section 7, Troubleshooting.)
 
-### 4.3 Python 표준 라이브러리(`urllib`) 예제
+### 4.3 Python standard library (`urllib`) example
 
-외부 패키지 없이 동작합니다. 아래는 핵심 부분이며, 바로 실행 가능한 전체 파일은 [`examples/fetch_secret.py`](examples/fetch_secret.py)에 있습니다.
+This needs no external packages. Below are the core parts; the complete, runnable file is [`examples/fetch_secret.py`](examples/fetch_secret.py).
 
 ```python
 import json
@@ -243,11 +244,11 @@ def get_secret(vault_name, secret_name, access_token):
 
 ---
 
-## 5. 방법 B — Azure CLI(`az`) 대체 방법
+## 5. Method B — The Azure CLI (`az`) alternative
 
-에이전트가 실행되는 환경에 **Azure CLI(`az`)가 설치되어 있고 로그인할 수 있다면** 더 간단하게 연동할 수 있습니다.
+If the agent's environment **has the Azure CLI (`az`) installed and can sign in**, integration is simpler.
 
-### 5.1 서비스 주체로 로그인
+### 5.1 Sign in with the service principal
 
 ```bash
 az login --service-principal \
@@ -256,33 +257,33 @@ az login --service-principal \
   --tenant "<TENANT_ID>"
 ```
 
-> `--password`를 명령줄에 직접 쓰면 셸 히스토리·프로세스 목록에 남을 수 있습니다. 가능하면 환경변수에서 읽어 전달하거나 `--password` 생략 후 프롬프트 입력, 또는 `AZURE_CLIENT_SECRET` 환경변수와 `az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --password "$AZURE_CLIENT_SECRET"` 대신 파일 디스크립터·비밀 주입 도구를 사용하세요.
+> Putting `--password` directly on the command line can leave it in shell history and the process list. Prefer reading it from an environment variable or injecting it through a secret tool, or omit `--password` and type it at the prompt when the CLI supports that. Avoid patterns that expose the value in a plain command line.
 
-### 5.2 시크릿 조회
+### 5.2 Read the secret
 
 ```bash
-# 원문 대신 메타데이터만 확인 (안전)
+# Check metadata only, instead of the raw value (safe)
 az keyvault secret show \
   --vault-name "<VAULT_NAME>" \
   --name "<SECRET_NAME>" \
   --query 'attributes.enabled'
 
-# 값의 길이만 확인 (원문 출력 방지)
+# Check only the length of the value (avoids printing it)
 az keyvault secret show \
   --vault-name "<VAULT_NAME>" \
   --name "<SECRET_NAME>" \
   --query 'value' -o tsv | wc -c
 
-# 스크립트/코드에서 변수로 받아 메모리에서만 사용 (화면에 출력 금지)
+# Take it into a variable in a script and use it in memory only (never print it)
 SECRET_VALUE="$(az keyvault secret show \
   --vault-name "<VAULT_NAME>" \
   --name "<SECRET_NAME>" \
   --query value -o tsv)"
 ```
 
-### 5.3 `az account get-access-token`으로 토큰만 받아 REST 호출
+### 5.3 Get only a token with `az account get-access-token` and call REST
 
-CLI로 토큰을 받아 방법 A의 REST 호출에 그대로 쓸 수도 있습니다.
+You can also take a token from the CLI and use it for the REST calls in Method A.
 
 ```bash
 ACCESS_TOKEN="$(az account get-access-token \
@@ -295,92 +296,93 @@ curl -sS \
   | python3 -c "import sys, json; v=json.load(sys.stdin).get('value',''); print('length:', len(v))"
 ```
 
-- `az keyvault secret show`는 내부적으로 토큰 획득 + REST 호출을 대신해 주는 편의 명령입니다.
-- `az account get-access-token --resource https://vault.azure.net`은 토큰만 꺼내 쓰는 방식으로, 직접 HTTP 요청을 보내야 할 때 유용합니다.
+- `az keyvault secret show` is a convenience command that obtains the token and makes the REST call for you.
+- `az account get-access-token --resource https://vault.azure.net` only takes the token out, which is useful when you must send the HTTP request yourself.
 
-### 5.4 방법 A와 방법 B 선택 기준
+### 5.4 How to choose between Method A and Method B
 
-| 항목 | 방법 A — REST API 직접 호출 | 방법 B — Azure CLI(`az`) |
+| Aspect | Method A — call the REST API directly | Method B — Azure CLI (`az`) |
 | --- | --- | --- |
-| 필요한 것 | Python 3(표준 라이브러리) 또는 `curl` | Azure CLI 설치 + 로그인 가능한 셸 |
-| 의존성 | 없음 (무의존성) | `az` 바이너리, CLI 캐시/설정 디렉터리 |
-| 속도·시작 비용 | 가벼움 (요청 2회) | `az` 프로세스 기동으로 상대적으로 무거움 |
-| 토큰 관리 | 직접 캐시·갱신 (약 1시간) | CLI가 캐시 관리 |
-| 샌드박스·컨테이너 적합성 | ★★★ 높음 | ★ 보통 (CLI 설치 필요) |
-| 디버깅 편의 | 요청/응답을 직접 확인 | 명령 한 줄로 간단 |
-| 추천 환경 | 에이전트 런타임, 서버리스, 제한된 샌드박스 | 개발자 PC, 운영 점검 스크립트 |
+| What you need | Python 3 (standard library) or `curl` | Azure CLI installed plus a shell that can sign in |
+| Dependencies | None (dependency-free) | The `az` binary, CLI cache/config directory |
+| Speed / startup cost | Light (two requests) | Heavier, because the `az` process must start |
+| Token handling | You cache and refresh it (about 1 hour) | The CLI manages the cache |
+| Sandbox/container suitability | ★★★ High | ★ Moderate (CLI must be installed) |
+| Debugging convenience | You see requests and responses directly | One command line |
+| Recommended for | Agent runtimes, serverless, constrained sandboxes | Developer machines, operational check scripts |
 
-**기본 권장: 방법 A.** `az`가 이미 있는 환경이거나 간단히 확인만 할 때 방법 B를 사용하세요.
-
----
-
-## 6. 보안 수칙
-
-1. **시크릿 원문을 출력·로깅·저장하지 않기**
-   - `print(secret)`, `echo $SECRET`, `console.log`, 디버그 로그, 오류 메시지에 값을 넣지 마세요.
-   - 로그에는 길이·존재 여부(`ok: true`, `length: 42`)나 해시 앞부분 같은 마스킹된 정보만 남기세요.
-   - 시크릿을 임시 파일·셸 히스토리·대화 기록에 남기지 마세요.
-2. **채팅창·프롬프트·커밋에 비밀 값 붙여넣지 않기**
-   - 에이전트에게는 `<TENANT_ID>`, `<CLIENT_ID>` 같은 식별자와 "어떤 시크릿을 읽을지"만 알려 주세요.
-   - `<CLIENT_SECRET>`은 환경변수·비밀 주입 도구로 런타임에 전달하세요.
-3. **최소 권한**
-   - 앱마다 전용 Service Principal을 만들고, 대상 Key Vault 하나에 `Key Vault Secrets User`만 부여하세요.
-   - 구독 `Contributor`/`Owner`, `Key Vault Administrator`는 주지 마세요.
-4. **자격 증명 관리**
-   - 클라이언트 암호는 짧은 만료 기간과 교체 일정을 정하고, 유출 의심 시 즉시 새 버전을 만들고 이전 버전을 삭제하세요.
-   - 가능하면 Azure 관리 ID(Managed Identity)를 쓸 수 있는 환경(Azure VM, Functions, Container Apps 등)에서는 암호 없는 관리 ID를 사용하세요.
-5. **시크릿 회전과 버전 관리**
-   - Key Vault에서 새 버전을 추가하면 이름은 그대로이므로 에이전트 코드 수정 없이 최신 버전을 읽습니다.
-   - 회전 직후에는 연결된 서비스가 새 값을 쓰는지 확인하세요.
-6. **토큰 다루기**
-   - 액세스 토큰도 자격 증명입니다. 로그·에러 메시지에 남기지 말고, 만료(약 1시간)를 고려해 캐시하세요.
-   - `scope`는 `https://vault.azure.net/.default`로 고정하세요.
-7. **네트워크·감사**
-   - Key Vault 방화벽/프라이빗 엔드포인트를 쓰는 경우 에이전트 실행 환경의 아웃바운드 IP가 허용되어 있는지 확인하세요.
-   - Key Vault 진단 설정(감사 로그)으로 시크릿 읽기 이력을 남기세요.
+**Default recommendation: Method A.** Use Method B when `az` is already available or when you just need a quick check.
 
 ---
 
-## 7. 트러블슈팅
+## 6. Security practices
 
-| 증상 / 오류 코드 | 주요 원인 | 해결 |
+1. **Never print, log, or store the raw secret**
+   - Do not put the value into `print(secret)`, `echo $SECRET`, `console.log`, debug logs, or error messages.
+   - Log only masked information such as length, presence (`ok: true`, `length: 42`), or the leading part of a hash.
+   - Do not leave secrets in temporary files, shell history, or conversation history.
+2. **Never paste secret values into the chat window, prompts, or commits**
+   - Tell the agent only identifiers such as `<TENANT_ID>` and `<CLIENT_ID>`, and which secret to read.
+   - Pass `<CLIENT_SECRET>` at runtime through an environment variable or a secret-injection tool.
+3. **Least privilege**
+   - Create a dedicated Service Principal per app and grant only `Key Vault Secrets User` on one target Key Vault.
+   - Do not grant subscription `Contributor`/`Owner` or `Key Vault Administrator`.
+4. **Credential management**
+   - Give client secrets a short expiry and a rotation schedule; if a leak is suspected, create a new version immediately and delete the old one.
+   - Where possible, use passwordless Managed Identity in environments that support it (Azure VMs, Functions, Container Apps, and so on).
+5. **Secret rotation and versioning**
+   - Adding a new version in Key Vault keeps the same name, so the agent reads the latest version without any code change.
+   - Right after a rotation, verify that the connected service picks up the new value.
+6. **Handling tokens**
+   - An access token is also a credential. Do not leave it in logs or error messages, and cache it with its expiry (about 1 hour) in mind.
+   - Pin `scope` to `https://vault.azure.net/.default`.
+7. **Network and auditing**
+   - If the Key Vault uses a firewall or private endpoint, verify that the agent's outbound IP is allowed.
+   - Keep a history of secret reads with Key Vault diagnostic settings (audit logs).
+
+---
+
+## 7. Troubleshooting
+
+| Symptom / error code | Main cause | Resolution |
 | --- | --- | --- |
-| `403 ForbiddenByRbac` (`Caller is not authorized to perform action on resource ... secrets/getSecret/action`) | 앱에 RBAC 역할이 없거나, 할당 직후 **전파 지연**, 또는 볼트가 액세스 정책 모델 | Key Vault 범위에 `Key Vault Secrets User` 할당 확인 → **30초~1분(최대 수 분) 대기 후 재시도** → 볼트 권한 모델이 Azure RBAC인지 확인 (액세스 정책 모델이면 전환 또는 정책 부여) |
-| `AADSTS7000215` — Invalid client secret provided | `Client Secret` **값(Value)** 이 아니라 **비밀 ID(Secret ID)** 를 넣었거나, 오타·앞뒤 공백·줄바꿈, 만료된 암호 | 앱 등록 → 인증서 및 암호에서 새 암호를 만들어 **값**을 복사해 교체. 만료일 확인 |
-| `AADSTS7000222` — client secret expired | 클라이언트 암호 만료 | 새 암호 발급 후 환경변수/비밀 저장소 갱신 |
-| `AADSTS700016` — Application not found in directory | `CLIENT_ID` 오타 또는 다른 테넌트의 앱 | 테넌트 ID와 클라이언트 ID 다시 확인 |
-| `AADSTS90002` — Tenant not found | `TENANT_ID` 오타 또는 형식 오류 | Entra ID 개요의 디렉터리(테넌트) ID 복사 |
-| `401 Unauthorized` / `Signature validation failed` | 토큰 만료, 또는 `scope`가 잘못되어 다른 audience 토큰 사용 | `scope=https://vault.azure.net/.default` 확인, 새 토큰 발급, `Authorization: Bearer <token>` 헤더 형식 확인 |
-| `404 SecretNotFound` (`Secret not found`) | 시크릿 이름 오타, 삭제됨, 다른 볼트 | `VAULT_NAME`·`SECRET_NAME` 확인, 볼트의 시크릿 목록에서 이름 확인 |
-| `403 ForbiddenByPolicy` | Key Vault 방화벽/프라이빗 엔드포인트가 요청 IP 차단 | Key Vault 네트워킹 설정에서 실행 환경 IP 허용 또는 허용된 네트워크에서 실행 |
-| `SecretDisabled` / `403` (enabled=false) | 시크릿이 비활성 상태 | 운영자가 해당 버전을 활성화하거나 새 버전 추가 |
-| 응답은 200인데 값이 비어 있음 | 시크릿 값이 빈 문자열이거나, 다른 키를 조회 | Key Vault에서 실제 값·버전 확인 |
-| 갑자기 403/401 발생 | 클라이언트 암호 만료 또는 시크릿 회전 | 만료일 점검, 새 암호로 교체, 새 시크릿 버전 확인 |
+| `403 ForbiddenByRbac` (`Caller is not authorized to perform action on resource ... secrets/getSecret/action`) | The app has no RBAC role, the assignment is still **propagating**, or the vault uses the access policy model | Verify `Key Vault Secrets User` on the Key Vault scope → **wait 30 seconds to 1 minute (up to several minutes) and retry** → check that the vault's permission model is Azure RBAC (if it is the access policy model, convert it or grant a policy) |
+| `AADSTS7000215` — Invalid client secret provided | The **Secret ID** was used instead of the client secret **Value**, or a typo, leading/trailing whitespace or newline, or an expired secret | In the app registration → Certificates & secrets, create a new secret and copy its **Value**; check the expiry date |
+| `AADSTS7000222` — client secret expired | The client secret has expired | Issue a new secret and update the environment variable or secret store |
+| `AADSTS700016` — Application not found in directory | Typo in `CLIENT_ID`, or an app from another tenant | Re-check the tenant ID and client ID |
+| `AADSTS90002` — Tenant not found | Typo or malformed `TENANT_ID` | Copy the Directory (tenant) ID from the Entra ID overview |
+| `401 Unauthorized` / `Signature validation failed` | Expired token, or a wrong `scope` produced a token for another audience | Confirm `scope=https://vault.azure.net/.default`, issue a new token, and check the `Authorization: Bearer <token>` header format |
+| `404 SecretNotFound` (`Secret not found`) | Typo in the secret name, a deleted secret, or the wrong vault | Check `VAULT_NAME` and `SECRET_NAME`, and confirm the name in the vault's secret list |
+| `403 ForbiddenByPolicy` | The Key Vault firewall/private endpoint blocks the request IP | Allow the executing environment's IP in the Key Vault networking settings, or run from an allowed network |
+| `SecretDisabled` / `403` (enabled=false) | The secret is disabled | Ask an operator to enable that version or add a new version |
+| HTTP 200 but the value is empty | The secret value is an empty string, or a different key was read | Check the actual value and version in Key Vault |
+| Sudden 403/401 | Client secret expired or a secret was rotated | Check expiry, rotate the secret, and confirm the new secret version |
 
-### 빠른 진단 순서
+### Quick diagnostic order
 
-1. 토큰을 받았는가? (HTTP 200 + `access_token` 존재)
-2. 토큰의 audience(`aud`)가 `https://vault.azure.net`인가?
-3. 앱의 **객체 ID** 기준으로 `Key Vault Secrets User`가 **해당 볼트 범위**에 할당되었는가? (앱 등록의 클라이언트 ID가 아니라 서비스 주체 객체 ID로 할당됨)
-4. 볼트 권한 모델이 Azure RBAC인가?
-5. 역할 할당 후 1분 이상 지났는가?
-6. 볼트 이름/시크릿 이름이 정확한가? (시크릿 이름은 대소문자 구분 없이 소문자·숫자·하이픈)
+1. Did you get a token? (HTTP 200 plus an `access_token`)
+2. Is the token's audience (`aud`) `https://vault.azure.net`?
+3. Is `Key Vault Secrets User` assigned **at that vault's scope** to the app's **object ID**? (The assignment goes to the service principal's object ID, not the app registration's client ID.)
+4. Is the vault's permission model Azure RBAC?
+5. Has at least a minute passed since the role assignment?
+6. Are the vault name and secret name exact? (Secret names are case-insensitive, lowercase letters, digits, and hyphens.)
 
 ---
 
-## 8. 파일 구성
+## 8. Repository layout
 
 ```
 agent-azure-keyvault-guide/
-├── README.md                       # 이 가이드 (한국어)
-├── skill.md                        # AI 에이전트용 실행 지침서 (YAML frontmatter 포함)
+├── README.md                       # This guide (English)
+├── README.ko.md                    # Korean translation of this guide
+├── SKILL.md                        # Runbook for AI agents (English, with YAML frontmatter)
 ├── examples/
-│   ├── fetch_secret.py             # 무의존성 Python 예제 (시크릿 원문 미출력)
-│   └── fetch_secret_cli.sh         # Azure CLI(az) 기반 예제 스크립트
+│   ├── fetch_secret.py             # Dependency-free Python example (never prints the raw value)
+│   └── fetch_secret_cli.sh         # Example script built on the Azure CLI (az)
 └── LICENSE                         # MIT License
 ```
 
-### `examples/fetch_secret.py` 사용법
+### Using `examples/fetch_secret.py`
 
 ```bash
 export AZURE_TENANT_ID="<TENANT_ID>"
@@ -392,10 +394,10 @@ export AZURE_SECRET_NAME="<SECRET_NAME>"
 python3 examples/fetch_secret.py
 ```
 
-- 기본 동작: 시크릿을 조회한 뒤 **원문을 출력하지 않고** 존재 여부·길이·버전·갱신 시각만 표시합니다.
-- 코드에서 쓰려면 `get_secret_value()` 함수를 import 해 메모리에서만 사용하세요.
+- Default behavior: it fetches the secret and then shows only presence, length, version, and update time — **never the raw value**.
+- To use it from your own code, import `get_secret_value()` and keep the value in memory only.
 
-### `examples/fetch_secret_cli.sh` 사용법
+### Using `examples/fetch_secret_cli.sh`
 
 ```bash
 export AZURE_TENANT_ID="<TENANT_ID>"
@@ -407,10 +409,10 @@ export AZURE_SECRET_NAME="<SECRET_NAME>"
 bash examples/fetch_secret_cli.sh
 ```
 
-- `az login --service-principal` 후 `az keyvault secret show`로 조회하며, 값은 출력하지 않고 길이만 확인합니다.
+- It runs `az login --service-principal` and then `az keyvault secret show`; it prints only the length, not the value.
 
 ---
 
-## 9. 라이선스
+## 9. License
 
 [MIT License](LICENSE)
