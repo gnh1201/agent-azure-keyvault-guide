@@ -7,6 +7,8 @@
 
 이 문서의 모든 예제는 플레이스홀더(`<TENANT_ID>`, `<CLIENT_ID>`, `<CLIENT_SECRET>`, `<VAULT_NAME>`, `<SECRET_NAME>`)만 사용합니다. 실제 값은 각자 환경변수나 비밀 저장소로 주입하세요.
 
+> 🤖 **AI 에이전트용 지침서**: 에이전트가 바로 읽고 실행 절차를 따를 수 있도록 YAML frontmatter와 체크리스트를 갖춘 [`skill.md`](skill.md)를 함께 제공합니다.
+
 ---
 
 ## 1. 개요 및 활용 가능 환경
@@ -371,6 +373,7 @@ curl -sS \
 ```
 agent-azure-keyvault-guide/
 ├── README.md                       # 이 가이드 (한국어)
+├── skill.md                        # AI 에이전트용 실행 지침서 (YAML frontmatter 포함)
 ├── examples/
 │   ├── fetch_secret.py             # 무의존성 Python 예제 (시크릿 원문 미출력)
 │   └── fetch_secret_cli.sh         # Azure CLI(az) 기반 예제 스크립트
